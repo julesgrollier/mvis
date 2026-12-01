@@ -134,6 +134,7 @@ proc ::mvis::apply_style {name} {
     }
     show_water_and_ions
     show_cylinder               ;# its beads and text follow the style
+    show_walls
 }
 
 proc ::mvis::show_water_and_ions {} {

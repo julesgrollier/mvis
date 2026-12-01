@@ -1,5 +1,5 @@
 # ==============================================================================
-# window.tcl - small window to change the style, show water / ions
+# window.tcl - small window: style, water / ions, cylinder, walls
 # ==============================================================================
 #
 # Opens with mvis; also in the VMD menu Extensions > Visualization > mvis.
@@ -38,6 +38,27 @@ proc ::mvis::window {} {
             -variable ::mvis::showCylinder -command ::mvis::show_cylinder
         pack .mvis.show.cylinder -side top -fill x
     }
+    if {$::mvis::walls ne ""} {
+        # only when the restraint files were prepared (walls.tcl)
+        checkbutton .mvis.show.walls -text "restraint walls" -anchor w \
+            -variable ::mvis::showWalls -command ::mvis::show_walls
+        pack .mvis.show.walls -side top -fill x
+    }
+
+    # How much the cylinder and the walls hide what is behind them.
+    labelframe .mvis.opacity -text "Opacity (0 to 1)" -padx 8 -pady 4
+    foreach {name label material} {cylinder cylinder mvisCylinder walls walls mvisWalls} {
+        set variable ::mvis::${name}Opacity
+        if {[set ::mvis::$name] eq ""} { continue }
+        frame .mvis.opacity.$name
+        label .mvis.opacity.$name.label -text $label -anchor w
+        spinbox .mvis.opacity.$name.value -from 0 -to 1 -increment 0.05 \
+            -format %.2f -width 5 -state readonly -textvariable $variable \
+            -command [list ::mvis::see_through $material %s]
+        pack .mvis.opacity.$name.label -side left
+        pack .mvis.opacity.$name.value -side right
+        pack .mvis.opacity.$name -side top -fill x
+    }
 
     labelframe .mvis.smooth -text "Smoothing (frames)" -padx 8 -pady 4
     # (a spinbox: VMD has its own "scale" command, which hides Tk's slider)
@@ -45,7 +66,11 @@ proc ::mvis::window {} {
         -textvariable ::mvis::smooth -command {::mvis::set_smooth $::mvis::smooth}
     pack .mvis.smooth.value -side top -fill x
 
-    pack .mvis.style .mvis.show .mvis.smooth -side top -fill x -padx 8 -pady 4
+    pack .mvis.style .mvis.show -side top -fill x -padx 8 -pady 4
+    if {[llength [winfo children .mvis.opacity]] > 0} {
+        pack .mvis.opacity -side top -fill x -padx 8 -pady 4
+    }
+    pack .mvis.smooth -side top -fill x -padx 8 -pady 4
     return .mvis
 }
 

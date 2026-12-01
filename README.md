@@ -78,7 +78,7 @@ mvis prep STRUCTURE [TRAJECTORY]
 
 | Option | Meaning | Default |
 |---|---|---|
-| `-s FILE` | run input file (`.tpr`): the bonds come from it | name of the structure + `.tpr` |
+| `-s FILE` | run input file (`.tpr`): the bonds come from it, and the flat-bottomed restraints (see "The restraint walls") | name of the structure + `.tpr` |
 | `-n FILE` | index file, with the groups `System` and the centre group | `index.ndx` next to the structure |
 | `-pbc LEVEL` | `none` (coordinates untouched), `whole` (molecules made whole), `mol` (whole, centred, molecules back in the box) | `mol` |
 | `-cg GROUP` | index group whose centre of mass is held still in the middle of the box (see "Centring") | `Lipids` |
@@ -95,8 +95,11 @@ visualization/
   03_equilibrate.pdb          structure with its bonds (CONECT records)
   03_equilibrate.xtc          matching trajectory
   03_equilibrate_glass/       only with -glass
-  03_equilibrate_cylinder.xvg, _slices.dat, _frames.dat, _cylinder_beads.ndx
+  03_equilibrate_cylinder.xvg, _slices.dat, _cylinder_beads.ndx
                               only for a run with cylinder files
+  03_equilibrate_restraints.dat
+                              only for a run with flat-bottomed restraints
+  03_equilibrate_frames.dat   with either of them
 ```
 
 **Centring (`-pbc mol`).** The centre of mass of the `-cg` group is held
@@ -136,6 +139,7 @@ cd sim_vis && mvis 03_equilibrate.pdb 03_equilibrate.xtc
 | `-step N` | load 1 frame out of N | `1` |
 | `-smooth N` | smooth the motion over 2N+1 frames | `0` |
 | `-cylinder` | draw the chain coordinate cylinder of each frame (see below) | not drawn |
+| `-walls` | draw the walls of the flat-bottomed position restraints at each frame (see below) | not drawn |
 | `-noglass` | ignore MartiniGlass files | used if present |
 | `-dry` | only print what would be opened | |
 
@@ -151,8 +155,9 @@ Styles:
 | `figure` | as `default`, on white, with shadows and ambient occlusion (for rendering) |
 
 In VMD, the window **mvis** (also under Extensions > Visualization > mvis)
-switches style, water, ions and smoothing (and the cylinder, when its
-files were prepared).
+switches style, water, ions and smoothing. When their files were
+prepared, it also switches the cylinder and the restraint walls on and
+off and sets how see-through they are (Opacity: 0 invisible, 1 solid).
 
 ## The chain coordinate cylinder (`-cylinder`)
 
@@ -164,10 +169,11 @@ mvis prep 07_pull.pdb 07_pull.xtc         # finds 07_pull_cylinder.xvg
 mvis 07_pull.pdb 07_pull.xtc -cylinder
 ```
 
-Drawn: the tube (transparent), a disc for each slice that is filled
-(blue = empty, white = half, red = full), a line of text (time, xi,
-1/(s2+c2) in x and y, frozen or free), and as orange spheres the beads of
-the index group `Apolar` that are inside the tube.
+Drawn: the tube, a disc for each slice that is filled (blue = empty,
+white = half, red = full), a line of text (time, xi, 1/(s2+c2) in x and
+y, frozen or free), and as orange spheres the beads of the index group
+`Apolar` that are inside the tube. Tube and discs are see-through
+(opacity 0.4; change it in the mvis window), so the beads inside show.
 
 `prep` needs two files of the run, next to the trajectory or the structure
 and named after one of them (else: `-cylinder FILE`):
@@ -208,6 +214,56 @@ Limits: rectangular boxes only. The cylinder is drawn sharp at the
 positions of the frame; with smoothing on, the beads are averaged over
 several frames and the cylinder is not. The beads inside are marked in
 VMD's `beta` field.
+
+## The restraint walls (`-walls`)
+
+For runs with flat-bottomed position restraints (`[ position_restraints ]`
+with funct 2, e.g. the monolayer and core bands of martini-LNP): the
+walls are drawn at every frame, where GROMACS had them at that time.
+
+```bash
+mvis prep 07_pull.pdb 07_pull.xtc         # reads them from 07_pull.tpr
+mvis 07_pull.pdb 07_pull.xtc -walls
+```
+
+Drawn, one colour per wall:
+
+- the wall itself, see-through (opacity 0.25; change it in the mvis
+  window): for a layer (geometry 3/4/5) its two planes across the box,
+  for a cylinder (2, 6/7/8) a tube through the box, for a sphere (1) a
+  sphere;
+- a line of text per wall: geometry, r, k, the first molecule type, and
+  how many of its beads are beyond it at this frame;
+- as spheres of the wall's colour, the restrained beads beyond their wall
+  (where the restraint pulls: V = k/2 (d − r)² > 0).
+
+A wall is the atoms with the same geometry, r, k and reference position
+(in the directions the geometry uses). For martini-LNP head-bead bands
+that is one wall per band (upper and lower monolayer, core; in stalk runs
+the facing monolayer's band instead).
+
+**Where.** `prep` reads the restraints with `gmx dump` of the `-s` file
+into `TRAJECTORY_restraints.dat`: geometry, r, k and the reference
+position of every restrained atom (from the `-r` file of grompp, as
+grompp stored it). The reference follows the box as `refcoord-scaling`
+says: `all`, the fraction of the box (the wall moves with the box; r
+stays in nm), `com`, `posres-com` scaled with the box plus the stored
+offset, `no`, fixed. That position is in the coordinates of the original
+trajectory, so it is moved by the shift of the frame, as for the cylinder
+(see "Where it is drawn" above), and drawn at each periodic image that
+reaches into the box.
+
+Checked on a 07 pull of varying_rcyl-newversion (ph5, r 1.2, d 1.2, three
+layer walls, `refcoord-scaling all`, `-skip 50`): at four frames from 0
+to 200 ns, the energy k/2 (d − r)² summed over the beads beyond the walls
+as mvis draws them is within 0.7 kJ/mol of GROMACS' `Flat-bottom posres`
+energy for that time (2.9 vs 2.8, 11.8 vs 11.1, 16.3 vs 16.2, 13.4 vs
+13.6 kJ/mol). Those coordinates are only kept to 0.01 nm in that `.xtc`.
+
+Limits: rectangular boxes only, a trajectory is needed (not a structure
+alone), at most 30 walls are drawn. The restrained atoms are marked in
+VMD's `occupancy` field (number of their wall). Harmonic position
+restraints (funct 1) are not drawn.
 
 ## Change colours, classes and drawn bonds
 
@@ -271,6 +327,11 @@ same (usage in both files). Checked like this on a 07 pull (centred, and
 centred on a bead in a box corner so that the tube crosses the box edges
 in x, y and z) and on an 08 window with a moving cylinder (`-pbc whole`,
 `-skip 4`, `-step 3`): identical lists at every frame tried.
+
+`tests/test_walls.tcl` prints where the walls would be drawn at given
+frames, the beads beyond them, and the restraint energy they give, to
+compare with `gmx energy` (term `Flat-bottom posres`) at the same times
+(usage in the file).
 
 ## Citations
 

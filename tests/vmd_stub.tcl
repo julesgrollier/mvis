@@ -1,7 +1,9 @@
 # Stand-ins for the VMD commands used by tcl/*.tcl, to run them in tclsh.
 # The "molecule" is read from the .pdb in MVIS_PDB (atoms + CONECT); every
 # VMD command is logged in ::log. Selections understand only what the test
-# needs: all, resname "X" and index N N ....
+# needs: all, resname "X" and index N N ...; any other text is worked out
+# on the coordinates in ::coords (list of {x y z}, Angstrom; set by a
+# test) with the fields x y z index beta occupancy (selection set).
 # For the cylinder (test_cylinder.tcl): ::frame and ::numframes are what
 # molinfo answers, graphics keeps what is drawn in ::drawn (id -> command),
 # representations have names (mol repname / repindex / modselect).
@@ -51,7 +53,15 @@ proc read_pdb {path} {
     set ::atoms $out
 }
 set ::selcount 0
-proc atomselect {mol text} {
+proc selection_test {text} {
+    # VMD selection text -> Tcl expression on $x $y $z $index $beta $occupancy
+    regsub -all {\m(beta|occupancy|index|x|y|z)\M} $text {$\1} test
+    set test [string map {" and " " && " " or " " || " "not " "!"} $test]
+    if {$test eq "none"} { set test 0 }
+    return $test
+}
+proc tcl::mathfunc::sqr {value} { expr {$value * $value} }
+proc atomselect {mol text args} {
     set picked {}
     if {$text eq "all"} {
         foreach atom $::atoms { lappend picked [lindex $atom 0] }
@@ -59,6 +69,16 @@ proc atomselect {mol text} {
         foreach atom $::atoms { if {[lindex $atom 2] eq $resname} { lappend picked [lindex $atom 0] } }
     } elseif {[regexp {^index (.*)$} $text -> indices]} {
         set picked $indices
+    } elseif {[info exists ::coords]} {
+        proc ::selection_matches {x y z index beta occupancy} "expr {[selection_test $text]}"
+        set i 0
+        foreach xyz $::coords {
+            lassign $xyz x y z
+            set beta [expr {[info exists ::field(beta,$i)] ? $::field(beta,$i) : 0}]
+            set occupancy [expr {[info exists ::field(occupancy,$i)] ? $::field(occupancy,$i) : 0}]
+            if {[::selection_matches $x $y $z $i $beta $occupancy]} { lappend picked $i }
+            incr i
+        }
     } else { error "stub: selection not understood: $text" }
     set name sel[incr ::selcount]
     set ::picked($name) $picked
@@ -72,7 +92,11 @@ proc selection_command {name sub args} {
         delete { rename ::$name {}; return }
         getbonds { set out {}; foreach i $picked { lappend out $::bonds($i) }; return $out }
         setbonds { foreach i $picked partners [lindex $args 0] { set ::bonds($i) $partners }; return }
-        set { logcmd sel set {*}[lrange $args 0 0]; return }
+        set {
+            logcmd sel set {*}[lrange $args 0 0]
+            foreach i $picked { set ::field([lindex $args 0],$i) [lindex $args 1] }
+            return
+        }
         get {
             set column [dict get {index 0 name 1 resname 2 resid 3 residue 4} [lindex $args 0]]
             set out {}; foreach i $picked { lappend out [lindex [lindex $::atoms $i] $column] }; return $out
@@ -116,5 +140,9 @@ proc graphics {mol sub args} {
     if {$sub in {color material materials}} { set ::pen($sub) $args; return }
     dict set ::drawn [incr ::graphicsId] [list $sub {*}$args color $::pen(color)]
     return $::graphicsId
+}
+proc material {sub args} {
+    logcmd material $sub {*}$args
+    if {$sub eq "list"} { return {Opaque Transparent} }
 }
 foreach command {color display axes animate} { proc $command {args} "logcmd $command {*}\$args" }

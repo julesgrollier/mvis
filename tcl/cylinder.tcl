@@ -36,8 +36,9 @@
 # NAME_frames.dat, so -skip and -step are taken into account); a frame
 # without a table within half a table interval shows no cylinder.
 #
-# Drawn: the tube (transparent), a disc for every slice with psi > 0.01
-# coloured by psi (blue 0, white 0.5, red 1), a line of text (time, xi,
+# Drawn: the tube and a disc for every slice with psi > 0.01 coloured by
+# psi (blue 0, white 0.5, red 1), both see-through (material mvisCylinder,
+# opacity cylinderOpacity, set in the mvis window), a line of text (time, xi,
 # 1/(s2+c2), frozen or free), and as spheres the beads of
 # NAME_cylinder_beads.ndx that are inside one of the tube's images.
 # ==============================================================================
@@ -48,26 +49,14 @@ namespace eval ::mvis {
     variable cylinderDrawn {}   ;# ids of the graphics drawn for this frame
     variable cylinderRep ""     ;# name of the representation of the beads
     variable cylinderMinPsi 0.01
-}
-
-proc ::mvis::cylinder_rows {path} {
-    # Data rows of an .xvg/.dat file (lines not starting with # or @).
-    set rows {}
-    set handle [open $path r]
-    while {[gets $handle line] >= 0} {
-        set line [string trim $line]
-        if {$line eq "" || [string index $line 0] in {# @}} { continue }
-        lappend rows $line
-    }
-    close $handle
-    return $rows
+    variable cylinderOpacity 0.4    ;# of the tube and the discs (0 to 1)
 }
 
 proc ::mvis::cylinder_beads {path} {
     # Atom numbers of the first group of an index file, as VMD indices
     # (GROMACS counts from 1, VMD from 0).
     set indices {}
-    foreach line [cylinder_rows $path] {
+    foreach line [table_rows $path] {
         if {[string index $line 0] eq "\["} { continue }
         foreach number $line { lappend indices [expr {$number - 1}] }
     }
@@ -104,8 +93,8 @@ proc ::mvis::cylinder_load {prefix step} {
     regexp {frozen at x/y ([0-9.]+)/([0-9.]+) nm} $text -> frozenX frozenY
     if {[info exists frozenX]} { set frozenAt "$frozenX/$frozenY" }
 
-    set rows [cylinder_rows $cylinderFile]
-    set slices [cylinder_rows $slicesFile]
+    set rows [table_rows $cylinderFile]
+    set slices [table_rows $slicesFile]
     if {[llength $rows] == 0 || [llength $slices] != [llength $rows]} {
         say "cylinder: $cylinderFile and $slicesFile do not have the same\
              number of lines: write them again, then mvis prep"
@@ -126,18 +115,7 @@ proc ::mvis::cylinder_load {prefix step} {
     }
 
     # The frames loaded in VMD: every STEP-th line of the frames file.
-    set frames {}
-    set number 0
-    foreach line [cylinder_rows $framesFile] {
-        if {$number % $step == 0} { lappend frames $line }
-        incr number
-    }
-    set loaded [molinfo $mol get numframes]
-    if {[llength $frames] != $loaded} {
-        say "WARNING: cylinder: $loaded frames loaded, [llength $frames] in\
-             $framesFile: run mvis prep again. No cylinder on the frames\
-             without a line."
-    }
+    set frames [frame_rows $framesFile $step]
 
     set beads {}
     set beadsFile ${prefix}_cylinder_beads.ndx
@@ -280,11 +258,12 @@ proc ::mvis::cylinder_selection {geometry} {
 }
 
 proc ::mvis::cylinder_graphics {args} {
-    # graphics command on the molecule; the ids of what is drawn are kept.
+    # graphics command on the molecule; the ids of what is drawn are kept
+    # (colour and material changes too: they are items of the list as well).
     variable mol
     variable cylinderDrawn
     set id [graphics $mol {*}$args]
-    if {[lindex $args 0] ni {color material materials}} { lappend cylinderDrawn $id }
+    if {$id ne ""} { lappend cylinderDrawn $id }
 }
 
 proc ::mvis::cylinder_clear {} {
@@ -316,18 +295,17 @@ proc ::mvis::cylinder_draw {} {
     set scaleSteps [expr {[colorinfo max] - $firstScale - 1}]
     set labelAt ""
 
-    catch {graphics $mol materials on}
+    cylinder_graphics materials on
     foreach centre [dict get $geometry xy] xyIn [dict get $geometry xyInBox] {
         lassign $centre cx cy
         foreach range [dict get $geometry z] zIn [dict get $geometry zInBox] {
             if {!$xyIn || !$zIn} { continue }
             lassign $range bottom top
             if {$labelAt eq ""} { set labelAt [list $cx $cy [expr {$top + 10.0}]] }
-            cylinder_graphics material Transparent
+            cylinder_graphics material mvisCylinder
             cylinder_graphics color silver
             cylinder_graphics cylinder [list $cx $cy $bottom] [list $cx $cy $top] \
                 radius $radius resolution 36 filled no
-            cylinder_graphics material Opaque
             set k 0
             foreach p $psi {
                 if {$p > $cylinderMinPsi} {
@@ -398,6 +376,7 @@ proc ::mvis::show_cylinder {} {
     catch {trace remove variable ::vmd_frame($mol) write $callback}
     if {$showCylinder} {
         catch {color scale method BWR}
+        see_through mvisCylinder $::mvis::cylinderOpacity
         trace add variable ::vmd_frame($mol) write $callback
         cylinder_draw
     } else {

@@ -16,12 +16,16 @@
 #   MVIS_CYLINDER    path prefix of the cylinder files (cylinder.tcl), if
 #                    they were prepared                      (may be empty)
 #   MVIS_CYLINDER_SHOW   1 = the cylinder is drawn from the start
+#   MVIS_WALLS       path prefix of the restraint files (walls.tcl), if
+#                    they were prepared                      (may be empty)
+#   MVIS_WALLS_SHOW  1 = the restraint walls are drawn from the start
 #
 # Bonds: VMD's own guess from distances is switched off (it is meaningless
 # for coarse-grained beads). The bonds are those of the file (CONECT, i.e.
 # the bonds and constraints of the .tpr) or of MartiniGlass, then corrected
 # by presets/bonds.tsv (cholesterol).
-# Colours and classes: presets/molecules.tsv. Styles: styles.tcl.
+# Colours and classes: presets/molecules.tsv. Styles: styles.tcl. Drawn at
+# every frame: cylinder.tcl (chain coordinate), walls.tcl (restraints).
 # ==============================================================================
 
 namespace eval ::mvis {
@@ -46,6 +50,7 @@ namespace eval ::mvis {
     variable repIons -1
     variable firstColor 17      ;# colour numbers 17-32 are redefined
     variable lastColor 32
+    variable frameRows          ;# array: frames file,step -> its lines (frame_rows)
     variable beadRadius 2.35    ;# Angstrom; VDW representations scale it
     # Tail beads, by name: C1A D2B T1A (Martini 3 lipids), and CA1 CB2 CBX
     # (ionizable lipids such as SM-102).
@@ -67,6 +72,52 @@ proc ::mvis::data_lines {path} {
     }
     close $handle
     return $lines
+}
+
+proc ::mvis::table_rows {path} {
+    # Data rows of an .xvg/.dat file (lines not starting with # or @).
+    set rows {}
+    set handle [open $path r]
+    while {[gets $handle line] >= 0} {
+        set line [string trim $line]
+        if {$line eq "" || [string index $line 0] in {# @}} { continue }
+        lappend rows $line
+    }
+    close $handle
+    return $rows
+}
+
+proc ::mvis::frame_rows {path step} {
+    # The lines of PATH (NAME_frames.dat of prep: time, shift x y z, box
+    # x y z, nm) for the frames loaded in VMD: every STEP-th. Read once.
+    variable mol
+    variable frameRows
+    if {[info exists frameRows($path,$step)]} { return $frameRows($path,$step) }
+    set frames {}
+    set number 0
+    foreach line [table_rows $path] {
+        if {$number % $step == 0} { lappend frames $line }
+        incr number
+    }
+    set loaded [molinfo $mol get numframes]
+    if {[llength $frames] != $loaded} {
+        say "WARNING: $loaded frames loaded, [llength $frames] in\
+             $path: run mvis prep again. Nothing drawn on the frames\
+             without a line."
+    }
+    set frameRows($path,$step) $frames
+    return $frames
+}
+
+proc ::mvis::see_through {material opacity} {
+    # A material of our own for the graphics drawn at every frame (made
+    # from Transparent the first time), with the given opacity (0 to 1).
+    if {[catch {
+        if {$material ni [material list]} { material add $material copy Transparent }
+        material change opacity $material $opacity
+    } message]} {
+        say "material $material: $message"
+    }
 }
 
 proc ::mvis::preset_file {name} {
@@ -336,6 +387,8 @@ proc ::mvis::start {} {
         MVIS_SMOOTH smooth 0
         MVIS_CYLINDER cylinderPrefix ""
         MVIS_CYLINDER_SHOW cylinderShow 0
+        MVIS_WALLS wallsPrefix ""
+        MVIS_WALLS_SHOW wallsShow 0
     } {
         if {[info exists env($name)] && $env($name) ne ""} {
             set $variableName $env($name)
@@ -351,12 +404,17 @@ proc ::mvis::start {} {
         set ::mvis::showCylinder $cylinderShow
         ::mvis::show_cylinder
     }
+    if {$wallsPrefix ne "" && [::mvis::walls_load $wallsPrefix $step]} {
+        set ::mvis::showWalls $wallsShow
+        ::mvis::show_walls
+    }
     display resetview
     ::mvis::window
 }
 
 source [file join $::mvis::root tcl styles.tcl]
 source [file join $::mvis::root tcl cylinder.tcl]
+source [file join $::mvis::root tcl walls.tcl]
 source [file join $::mvis::root tcl window.tcl]
 
 ::mvis::start

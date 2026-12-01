@@ -89,6 +89,8 @@ $PROGRAM prep STRUCTURE [TRAJECTORY]
   -cylinder FILE  chain coordinate runs: the cylinder file to prepare for
                "$PROGRAM ... -cylinder"  (default: NAME_cylinder.xvg next to
                the trajectory or the structure, if there is one)
+               The flat-bottomed position restraints of the .tpr, if any, are
+               prepared for "$PROGRAM ... -walls" (with a trajectory).
   -glass       also run MartiniGlass (for proteins: elastic network, ...)
   -p FILE      topology for -glass       (default: topol.top next to STRUCTURE)
   -yes         do not ask before overwriting / writing into store
@@ -101,6 +103,9 @@ $PROGRAM STRUCTURE [TRAJECTORY]
   -smooth N    smooth the motion over 2N+1 frames    (default: 0 = off)
   -cylinder    draw the chain coordinate cylinder of each frame (needs the
                cylinder files, see prep; also a box in the VMD window)
+  -walls       draw the walls of the flat-bottomed position restraints at
+               each frame, and the restrained beads beyond them (also a box
+               in the VMD window)
   -noglass     ignore MartiniGlass files, use the bonds of the .pdb
   -dry         only print what would be opened
   Style, water and ions can be changed afterwards in the VMD window
@@ -378,7 +383,8 @@ command_prep()
     if [ -n "$trajectory" ]; then
         cylinderPrefix="$outDir/$(basename "${trajectory%.*}")"
         rm -f "${cylinderPrefix}_cylinder.xvg" "${cylinderPrefix}_slices.dat" \
-              "${cylinderPrefix}_frames.dat" "${cylinderPrefix}_cylinder_beads.ndx"
+              "${cylinderPrefix}_frames.dat" "${cylinderPrefix}_cylinder_beads.ndx" \
+              "${cylinderPrefix}_restraints.dat"
     fi
 
     local written
@@ -393,20 +399,40 @@ command_prep()
              "check the bonds in VMD."
     fi
 
+    # Flat-bottomed position restraints of the run: their walls are drawn
+    # at the positions of the original trajectory, like the cylinder.
+    local walls=no
+    if [ -n "$trajectory" ]; then
+        if MVIS_GMX_SETUP="$GMX_SETUP" bash "$ROOT/libexec/restraints.sh" \
+                -s "$tpr" -o "${cylinderPrefix}_restraints.dat"; then
+            [ -f "${cylinderPrefix}_restraints.dat" ] && walls=yes
+        else
+            note "the restraints of $tpr could not be read: no walls (the rest is there)."
+        fi
+    fi
+
+    if [ -n "$cylinder" ] || [ "$walls" = yes ]; then
+        # The shift of every frame first: without it the cylinder and the
+        # walls cannot be placed, and their files are not written.
+        if ! MVIS_GMX_SETUP="$GMX_SETUP" bash "$ROOT/libexec/frame_shifts.sh" \
+                -s "$tpr" -f "$trajectory" -p "$outDir/$(basename "$trajectory")" \
+                -natoms "$atoms" -skip "$skip" -o "${cylinderPrefix}_frames.dat"; then
+            rm -f "${cylinderPrefix}_restraints.dat"
+            die "The cylinder and restraint files were not prepared (the rest is there)."
+        fi
+        written="$written
+${cylinderPrefix}_frames.dat"
+    fi
+    [ "$walls" = yes ] && written="$written
+${cylinderPrefix}_restraints.dat"
+
     if [ -n "$cylinder" ]; then
-        # The shift of every frame first: without it the cylinder cannot be
-        # placed, and the other files are not written.
-        MVIS_GMX_SETUP="$GMX_SETUP" bash "$ROOT/libexec/frame_shifts.sh" \
-            -s "$tpr" -f "$trajectory" -p "$outDir/$(basename "$trajectory")" \
-            -natoms "$atoms" -skip "$skip" -o "${cylinderPrefix}_frames.dat" \
-            || die "The cylinder files were not prepared (the rest is there)."
         cp "$cylinder" "${cylinderPrefix}_cylinder.xvg" \
             && cp "$slices" "${cylinderPrefix}_slices.dat" \
             || die "Cannot write into $outDir"
         written="$written
 ${cylinderPrefix}_cylinder.xvg
-${cylinderPrefix}_slices.dat
-${cylinderPrefix}_frames.dat"
+${cylinderPrefix}_slices.dat"
         # The beads to show inside the cylinder: one group of the index file.
         awk -v group="$CYLINDER_GROUP" '
             /^[[:space:]]*\[/ { inside = ($2 == group); if (inside) print; next }
@@ -430,7 +456,9 @@ $outDir/${base}_glass/"
 
     note "wrote:"
     echo "$written"
-    note "now, where VMD is:  $PROGRAM $structure${trajectory:+ $trajectory}${cylinder:+ -cylinder}"
+    local showWalls=""
+    [ "$walls" = yes ] && showWalls=" -walls"
+    note "now, where VMD is:  $PROGRAM $structure${trajectory:+ $trajectory}${cylinder:+ -cylinder}$showWalls"
 }
 
 
@@ -461,7 +489,7 @@ find_vmd()
 command_view()
 {
     local structure="" trajectory="" style="$STYLE"
-    local water=0 ions=0 step=1 smooth=0 useGlass=yes dry=no showCylinder=0
+    local water=0 ions=0 step=1 smooth=0 useGlass=yes dry=no showCylinder=0 showWalls=0
     local option
 
     while [ $# -gt 0 ]; do
@@ -475,6 +503,7 @@ command_view()
             -water)     water=1 ;;
             -ions)      ions=1 ;;
             -cylinder)  showCylinder=1 ;;
+            -walls)     showWalls=1 ;;
             -noglass)   useGlass=no ;;
             -dry)       dry=yes ;;
             -*)         usage_error "unknown option: $1" ;;
@@ -525,27 +554,41 @@ Where GROMACS is, run:  $prepCommand"
         [ -f "$glassDir/vis.top" ] && [ -f "$glassDir/cg_bonds-v6.tcl" ] || glassDir=""
     fi
 
-    # Cylinder files of the prepared trajectory (written by prep).
-    local cylinderPrefix="" cylinderMissing="" file
+    # Files of the prepared trajectory drawn at every frame (written by
+    # prep): the cylinder, the restraint walls; both need the frames file.
+    local framesPrefix="" framesMissing="" cylinderPrefix="" cylinderMissing=""
+    local wallsPrefix="" wallsMissing="" file
     if [ -n "$preparedTrajectory" ]; then
-        cylinderPrefix="${preparedTrajectory%.*}"
-        for file in "${cylinderPrefix}_cylinder.xvg" "${cylinderPrefix}_slices.dat" \
-                    "${cylinderPrefix}_frames.dat"; do
-            [ -f "$file" ] || cylinderMissing="no $file"
-        done
-        if [ -z "$cylinderMissing" ] \
-                && [ "$preparedTrajectory" -nt "${cylinderPrefix}_frames.dat" ]; then
-            cylinderMissing="${cylinderPrefix}_frames.dat is older than the trajectory"
+        framesPrefix="${preparedTrajectory%.*}"
+        if [ ! -f "${framesPrefix}_frames.dat" ]; then
+            framesMissing="no ${framesPrefix}_frames.dat"
+        elif [ "$preparedTrajectory" -nt "${framesPrefix}_frames.dat" ]; then
+            framesMissing="${framesPrefix}_frames.dat is older than the trajectory"
         fi
     else
-        cylinderMissing="no trajectory"
+        framesMissing="no trajectory"
     fi
-    [ -n "$cylinderMissing" ] && cylinderPrefix=""
+    cylinderMissing="$framesMissing"
+    wallsMissing="$framesMissing"
+    if [ -z "$framesMissing" ]; then
+        for file in "${framesPrefix}_cylinder.xvg" "${framesPrefix}_slices.dat"; do
+            [ -f "$file" ] || cylinderMissing="no $file"
+        done
+        [ -f "${framesPrefix}_restraints.dat" ] \
+            || wallsMissing="no ${framesPrefix}_restraints.dat (no flat-bottomed restraint in the run input file?)"
+    fi
+    [ -z "$cylinderMissing" ] && cylinderPrefix="$framesPrefix"
+    [ -z "$wallsMissing" ] && wallsPrefix="$framesPrefix"
     if [ "$showCylinder" = 1 ] && [ -z "$cylinderPrefix" ]; then
         die "-cylinder: the cylinder files are not prepared ($cylinderMissing).
 They are made from NAME_cylinder.xvg and NAME_slices.dat of the run. Where
 GROMACS is, run:  $prepCommand
 (it takes them if they are next to the trajectory; else: prep -cylinder FILE)"
+    fi
+    if [ "$showWalls" = 1 ] && [ -z "$wallsPrefix" ]; then
+        die "-walls: the restraint files are not prepared ($wallsMissing).
+They are made from the run input file (.tpr) and need a trajectory. Where
+GROMACS is, run:  $prepCommand"
     fi
 
     note "structure   $prepared"
@@ -565,6 +608,11 @@ GROMACS is, run:  $prepCommand
     elif [ -n "$cylinderPrefix" ]; then
         note "cylinder    not drawn (-cylinder, or the box in the VMD window)"
     fi
+    if [ "$showWalls" = 1 ]; then
+        note "walls       ${wallsPrefix}_restraints.dat"
+    elif [ -n "$wallsPrefix" ]; then
+        note "walls       not drawn (-walls, or the box in the VMD window)"
+    fi
 
     [ "$dry" = yes ] && { note "(-dry: VMD not started)"; exit 0; }
 
@@ -583,6 +631,10 @@ GROMACS is, run:  $prepCommand
     [ -n "$cylinderPrefix" ] && MVIS_CYLINDER="$(absolute_path "${cylinderPrefix}_cylinder.xvg")" \
         && MVIS_CYLINDER="${MVIS_CYLINDER%_cylinder.xvg}"
     export MVIS_CYLINDER MVIS_CYLINDER_SHOW="$showCylinder"
+    MVIS_WALLS=""
+    [ -n "$wallsPrefix" ] && MVIS_WALLS="$(absolute_path "${wallsPrefix}_restraints.dat")" \
+        && MVIS_WALLS="${MVIS_WALLS%_restraints.dat}"
+    export MVIS_WALLS MVIS_WALLS_SHOW="$showWalls"
     export MVIS_PRESETS="$(dirname "$CONFIG")"
     export MVIS_ROOT="$ROOT"
     exec "$VMD" -e "$ROOT/tcl/mvis.tcl"
