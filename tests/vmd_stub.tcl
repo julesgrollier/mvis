@@ -7,6 +7,9 @@
 # For the cylinder (test_cylinder.tcl): ::frame and ::numframes are what
 # molinfo answers, graphics keeps what is drawn in ::drawn (id -> command),
 # representations have names (mol repname / repindex / modselect).
+# "mol new" without a file makes an empty molecule (ids 1, 2, ...); each
+# item of ::drawn ends with "mol ID"; ::lastMaterial(ID) is the last
+# material set on the graphics of molecule ID (VMD uses that one for all).
 set ::frame 0
 set ::numframes 11
 set ::drawn [dict create]
@@ -14,6 +17,8 @@ set ::graphicsId -1
 set ::repCounter 0
 set ::log {}
 set ::reps {}
+set ::molecules {0}
+set ::nextMol 0
 proc logcmd {args} { lappend ::log $args }
 proc read_pdb {path} {
     set ::atoms {}; array unset ::bonds; array unset ::serial
@@ -107,7 +112,20 @@ proc selection_command {name sub args} {
 proc mol {sub args} {
     logcmd mol $sub {*}$args
     switch $sub {
-        new { read_pdb [lindex $args 0]; return 0 }
+        new {
+            if {[llength $args] == 0} {
+                lappend ::molecules [incr ::nextMol]
+                return $::nextMol
+            }
+            read_pdb [lindex $args 0]; return 0
+        }
+        delete {
+            set id [lindex $args 0]
+            set ::molecules [lsearch -all -inline -not -exact $::molecules $id]
+            dict for {item command} $::drawn {
+                if {[lindex $command end] == $id} { dict unset ::drawn $item }
+            }
+        }
         addrep { lappend ::reps [list $::cur(selection) $::cur(representation) $::cur(color) $::cur(material) rep[incr ::repCounter]] }
         delrep { set ::reps [lreplace $::reps [lindex $args 0] [lindex $args 0]] }
         repname { return [lindex [lindex $::reps [lindex $args 1]] 4] }
@@ -124,7 +142,10 @@ proc mol {sub args} {
     }
     return
 }
-proc molinfo {mol get what} {
+proc molinfo {args} {
+    if {$args eq "list"} { return $::molecules }
+    lassign $args mol get what
+    if {$get eq "set"} { return }
     switch $what {
         numreps { return [llength $::reps] }
         numframes { return $::numframes }
@@ -136,10 +157,25 @@ proc colorinfo {what} {
     set out {}; for {set i 0} {$i < 33} {incr i} { lappend out color$i }; return $out
 }
 proc graphics {mol sub args} {
+    if {$mol ni $::molecules} { error "graphics: no molecule $mol" }
     if {$sub eq "delete"} { dict unset ::drawn [lindex $args 0]; return }
+    if {$sub eq "material"} { set ::lastMaterial($mol) [lindex $args 0] }
     if {$sub in {color material materials}} { set ::pen($sub) $args; return }
-    dict set ::drawn [incr ::graphicsId] [list $sub {*}$args color $::pen(color)]
+    dict set ::drawn [incr ::graphicsId] [list $sub {*}$args color $::pen(color) mol $mol]
     return $::graphicsId
+}
+proc materials_report {} {
+    # What VMD would draw each molecule's graphics with, and what is on it.
+    set out {}
+    foreach id [lsort -integer [array names ::lastMaterial]] {
+        if {$id ni $::molecules} { continue }
+        set kinds {}
+        dict for {item command} $::drawn {
+            if {[lindex $command end] == $id} { dict incr kinds [lindex $command 0] }
+        }
+        lappend out "mol $id: $::lastMaterial($id) ($kinds)"
+    }
+    return [join $out "; "]
 }
 proc material {sub args} {
     logcmd material $sub {*}$args

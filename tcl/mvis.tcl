@@ -120,6 +120,51 @@ proc ::mvis::see_through {material opacity} {
     }
 }
 
+proc ::mvis::set_opacity {name value} {
+    # Window: opacity of the cylinder or the walls (NAME). Drawn again at
+    # once: VMD copies the material into the graphics when they are made.
+    set ::mvis::${name}Opacity $value
+    see_through [dict get {cylinder mvisCylinder walls mvisWalls} $name] $value
+    ${name}_on_frame
+}
+
+# ---- molecules for see-through graphics --------------------------------------
+#
+# VMD gives all the graphics of one molecule a single material: the last
+# one set ("graphics ID material"). Drawn on the main molecule, the
+# see-through tube and walls took the Opaque of the texts drawn after
+# them. So each overlay draws its shapes on an empty molecule of its own
+# ("mvis cylinder", "mvis walls" in VMD's main window), with its own
+# material; the texts stay on the main molecule, opaque.
+
+namespace eval ::mvis {
+    variable overlayMol         ;# array: cylinder / walls -> id of its molecule
+}
+
+proc ::mvis::overlay_mol {name} {
+    # Id of the molecule for the shapes of NAME; made when first needed,
+    # with the view (centre, rotation, scale) of the main molecule.
+    variable mol
+    variable overlayMol
+    if {[info exists overlayMol($name)] && $overlayMol($name) in [molinfo list]} {
+        return $overlayMol($name)
+    }
+    set id [mol new]
+    mol rename $id "mvis $name"
+    set matrices {center_matrix rotate_matrix scale_matrix global_matrix}
+    catch {molinfo $id set $matrices [molinfo $mol get $matrices]}
+    mol top $mol
+    set overlayMol($name) $id
+    return $id
+}
+
+proc ::mvis::overlay_remove {name} {
+    variable overlayMol
+    if {![info exists overlayMol($name)]} { return }
+    if {$overlayMol($name) in [molinfo list]} { mol delete $overlayMol($name) }
+    unset overlayMol($name)
+}
+
 proc ::mvis::preset_file {name} {
     # Your own copy next to the config file (MVIS_PRESETS, kept by
     # "mvis update") is used instead of the one of the package.

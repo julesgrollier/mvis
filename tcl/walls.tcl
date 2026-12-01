@@ -29,7 +29,8 @@
 # (nm -> Angstrom). Drawn: a layer as its two planes, a cylinder as a tube
 # through the box, a sphere as a sphere (with the periodic images that
 # reach into the box), see-through (material mvisWalls, opacity
-# wallsOpacity), one colour per wall; a line of text per wall; and, as
+# wallsOpacity; on a molecule of their own, "mvis walls": see overlay_mol
+# in mvis.tcl), one colour per wall; a line of text per wall; and, as
 # spheres of the colour of their wall, the restrained beads that are
 # beyond it at this frame (V > 0).
 #
@@ -40,7 +41,7 @@
 namespace eval ::mvis {
     variable walls ""           ;# dict of what was read; "" = no files
     variable showWalls 0
-    variable wallsDrawn {}      ;# ids of the graphics drawn for this frame
+    variable wallsDrawn {}      ;# {molecule id} of the graphics drawn for this frame
     variable wallsReps          ;# array: wall number -> name of the representation
     variable wallsOpacity 0.25  ;# of the walls (0 to 1)
     variable wallsMax 30        ;# more walls than this: only the first ones drawn
@@ -245,17 +246,30 @@ proc ::mvis::wall_selection {wall number geometry} {
 }
 
 proc ::mvis::walls_graphics {args} {
-    # graphics command on the molecule; the ids of what is drawn are kept.
-    variable mol
+    # graphics command on the molecule of the see-through shapes ("mvis
+    # walls", see overlay_mol in mvis.tcl); the ids of what is drawn are kept.
     variable wallsDrawn
-    set id [graphics $mol {*}$args]
-    if {$id ne ""} { lappend wallsDrawn $id }
+    set id [overlay_mol walls]
+    set item [graphics $id {*}$args]
+    if {$item ne ""} { lappend wallsDrawn [list $id $item] }
+}
+
+proc ::mvis::walls_text {at text size} {
+    # A line of text, on the main molecule (opaque), in the text colour.
+    variable mol
+    variable style
+    variable wallsDrawn
+    set colour [expr {$style eq "figure" ? "black" : "white"}]
+    foreach command [list {materials on} {material Opaque} [list color $colour] \
+                         [list text $at $text size $size]] {
+        set item [graphics $mol {*}$command]
+        if {$item ne ""} { lappend wallsDrawn [list $mol $item] }
+    }
 }
 
 proc ::mvis::walls_clear {} {
-    variable mol
     variable wallsDrawn
-    foreach id $wallsDrawn { catch {graphics $mol delete $id} }
+    foreach pair $wallsDrawn { catch {graphics {*}[linsert $pair 1 delete]} }
     set wallsDrawn {}
 }
 
@@ -327,26 +341,23 @@ proc ::mvis::wall_draw {wall geometry} {
 
 proc ::mvis::walls_draw {} {
     variable mol
-    variable style
     variable wallColors
 
     walls_clear
-    set textColor [expr {$style eq "figure" ? "black" : "white"}]
     set frame [molinfo $mol get frame]
     set geometry [walls_geometry $frame]
     if {[dict get $geometry note] ne ""} {
-        walls_graphics color $textColor
-        walls_graphics text {0 0 -20} "walls: [dict get $geometry note]" size 1.2
+        walls_text {0 0 -20} "walls: [dict get $geometry note]" 1.2
         walls_beads_reps {}
         return
     }
     walls_graphics materials on
+    walls_graphics material mvisWalls
     set number 0
     set selections {}
     foreach wall [dict get $geometry walls] {
         incr number
         set colour [lindex $wallColors [expr {($number - 1) % [llength $wallColors]}]]
-        walls_graphics material mvisWalls
         walls_graphics color $colour
         set labelAt [wall_draw $wall $geometry]
 
@@ -355,10 +366,8 @@ proc ::mvis::walls_draw {} {
         set beyond [atomselect $mol $selection frame $frame]
         set count [$beyond num]
         $beyond delete
-        walls_graphics material Opaque
-        walls_graphics color $textColor
-        walls_graphics text $labelAt "$number: [wall_name $wall]:\
-            $count of [dict get $wall count] beyond" size 1.0
+        walls_text $labelAt "$number: [wall_name $wall]:\
+            $count of [dict get $wall count] beyond" 1.0
     }
     walls_beads_reps $selections
 }
@@ -414,6 +423,7 @@ proc ::mvis::show_walls {} {
         walls_draw
     } else {
         walls_clear
+        overlay_remove walls
         foreach number [array names wallsReps] {
             set rep [mol repindex $mol $wallsReps($number)]
             if {$rep >= 0} { mol delrep $rep $mol }

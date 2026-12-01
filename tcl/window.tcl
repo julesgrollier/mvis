@@ -47,14 +47,18 @@ proc ::mvis::window {} {
 
     # How much the cylinder and the walls hide what is behind them.
     labelframe .mvis.opacity -text "Opacity (0 to 1)" -padx 8 -pady 4
-    foreach {name label material} {cylinder cylinder mvisCylinder walls walls mvisWalls} {
+    foreach name {cylinder walls} {
         set variable ::mvis::${name}Opacity
         if {[set ::mvis::$name] eq ""} { continue }
         frame .mvis.opacity.$name
-        label .mvis.opacity.$name.label -text $label -anchor w
+        label .mvis.opacity.$name.label -text $name -anchor w
+        # (the value is put back after: a new spinbox may set its variable
+        # to -from)
+        set value [format %.2f [set $variable]]
         spinbox .mvis.opacity.$name.value -from 0 -to 1 -increment 0.05 \
             -format %.2f -width 5 -state readonly -textvariable $variable \
-            -command [list ::mvis::see_through $material %s]
+            -command [list ::mvis::set_opacity $name %s]
+        set $variable $value
         pack .mvis.opacity.$name.label -side left
         pack .mvis.opacity.$name.value -side right
         pack .mvis.opacity.$name -side top -fill x

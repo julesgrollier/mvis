@@ -92,6 +92,7 @@ foreach frame $frames {
         }
     }
     puts "    planes at z: $planes"
+    puts "    materials: [materials_report]"
     set selected 0
     foreach rep $::reps {
         set selection [lindex [lindex $rep 0] 0]

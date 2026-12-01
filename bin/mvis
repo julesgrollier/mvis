@@ -85,6 +85,9 @@ $PROGRAM prep STRUCTURE [TRAJECTORY]
                centre of mass of -cg held still in the middle of the
                box, molecules back in the box)
   -cg GROUP    index group to centre on  (default: Lipids)
+  -separate    the frames are not one run but separate configurations (e.g.
+               the last frame of each umbrella window): all moved by the
+               same vector, the group not followed from frame to frame
   -skip N      keep every N-th frame     (default: 1 = all)
   -cylinder FILE  chain coordinate runs: the cylinder file to prepare for
                "$PROGRAM ... -cylinder"  (default: NAME_cylinder.xvg next to
@@ -271,7 +274,7 @@ run_martiniglass()
 command_prep()
 {
     local structure="" trajectory="" tpr="" index="" topology=""
-    local pbc="mol" centerGroup="Lipids" skip=1 glass=no assumeYes=no
+    local pbc="mol" centerGroup="Lipids" skip=1 glass=no assumeYes=no separate=no
     local cylinder="" cylinderNote=""
     local option
 
@@ -288,6 +291,7 @@ command_prep()
             -skip)     need_value "$1" $#; skip="$2"; shift ;;
             -cylinder) need_value "$1" $#; cylinder="$2"; shift ;;
             -glass)    glass=yes ;;
+            -separate) separate=yes ;;
             -y|-yes)   assumeYes=yes ;;
             -*)        usage_error "unknown option of prep: $1" ;;
             *)         take_file "$1" ;;
@@ -303,6 +307,9 @@ command_prep()
     esac
     if [ -n "$trajectory" ] && [ "$pbc" = none ]; then
         usage_error "-pbc none cannot be used with a trajectory: use -pbc whole."
+    fi
+    if [ "$separate" = yes ] && { [ -z "$trajectory" ] || [ "$pbc" != mol ]; }; then
+        usage_error "-separate is for a trajectory with -pbc mol (the default)."
     fi
 
     local dir base outDir
@@ -357,7 +364,10 @@ command_prep()
     note "trajectory  ${trajectory:-none}"
     note "run input   $tpr$tprNote"
     note "index       $index$indexNote"
-    if [ "$pbc" = mol ]; then
+    if [ "$pbc" = mol ] && [ "$separate" = yes ]; then
+        note "periodic    -pbc mol, separate frames: all moved as the first," \
+             "centred on $centerGroup (-separate, -cg)"
+    elif [ "$pbc" = mol ]; then
         note "periodic    -pbc mol, centred on $centerGroup   (defaults; -pbc, -cg)"
     else
         note "periodic    -pbc $pbc"
@@ -376,6 +386,7 @@ command_prep()
         arguments+=( -f "$trajectory" -o "$outDir/$(basename "$trajectory")" )
     fi
     [ "$assumeYes" = yes ] && arguments+=( -yes )
+    [ "$separate" = yes ] && arguments+=( -separate )
 
     # Cylinder files of an earlier prep describe the frames of the
     # trajectory written then (times, shifts): never kept.

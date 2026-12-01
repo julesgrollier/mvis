@@ -63,6 +63,7 @@ foreach frame $frames {
         }
     }
     puts "    discs  $discs"
+    puts "    materials: [materials_report]"
     set rep [mol repindex 0 $::mvis::cylinderRep]
     if {$rep >= 0} {
         set selection [lindex [lindex [lindex $::reps $rep] 0] 0]

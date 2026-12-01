@@ -38,15 +38,16 @@
 #
 # Drawn: the tube and a disc for every slice with psi > 0.01 coloured by
 # psi (blue 0, white 0.5, red 1), both see-through (material mvisCylinder,
-# opacity cylinderOpacity, set in the mvis window), a line of text (time, xi,
-# 1/(s2+c2), frozen or free), and as spheres the beads of
+# opacity cylinderOpacity, set in the mvis window; on a molecule of their
+# own, "mvis cylinder": see overlay_mol in mvis.tcl), a line of text (time,
+# xi, 1/(s2+c2), frozen or free), and as spheres the beads of
 # NAME_cylinder_beads.ndx that are inside one of the tube's images.
 # ==============================================================================
 
 namespace eval ::mvis {
     variable cylinder ""        ;# dict of what was read; "" = no files
     variable showCylinder 0
-    variable cylinderDrawn {}   ;# ids of the graphics drawn for this frame
+    variable cylinderDrawn {}   ;# {molecule id} of the graphics drawn for this frame
     variable cylinderRep ""     ;# name of the representation of the beads
     variable cylinderMinPsi 0.01
     variable cylinderOpacity 0.4    ;# of the tube and the discs (0 to 1)
@@ -258,33 +259,43 @@ proc ::mvis::cylinder_selection {geometry} {
 }
 
 proc ::mvis::cylinder_graphics {args} {
-    # graphics command on the molecule; the ids of what is drawn are kept
+    # graphics command on the molecule of the see-through shapes ("mvis
+    # cylinder", see overlay_mol); the ids of what is drawn are kept
     # (colour and material changes too: they are items of the list as well).
-    variable mol
     variable cylinderDrawn
-    set id [graphics $mol {*}$args]
-    if {$id ne ""} { lappend cylinderDrawn $id }
+    set id [overlay_mol cylinder]
+    set item [graphics $id {*}$args]
+    if {$item ne ""} { lappend cylinderDrawn [list $id $item] }
+}
+
+proc ::mvis::cylinder_text {at text} {
+    # A line of text, on the main molecule (opaque), in the text colour.
+    variable mol
+    variable style
+    variable cylinderDrawn
+    set colour [expr {$style eq "figure" ? "black" : "white"}]
+    foreach command [list {materials on} {material Opaque} [list color $colour] \
+                         [list text $at $text size 1.2]] {
+        set item [graphics $mol {*}$command]
+        if {$item ne ""} { lappend cylinderDrawn [list $mol $item] }
+    }
 }
 
 proc ::mvis::cylinder_clear {} {
-    variable mol
     variable cylinderDrawn
-    foreach id $cylinderDrawn { catch {graphics $mol delete $id} }
+    foreach pair $cylinderDrawn { catch {graphics {*}[linsert $pair 1 delete]} }
     set cylinderDrawn {}
 }
 
 proc ::mvis::cylinder_draw {} {
     variable mol
     variable cylinder
-    variable style
     variable cylinderMinPsi
 
     cylinder_clear
-    set textColor [expr {$style eq "figure" ? "black" : "white"}]
     set geometry [cylinder_geometry [molinfo $mol get frame]]
     if {[dict get $geometry note] ne ""} {
-        cylinder_graphics color $textColor
-        cylinder_graphics text {0 0 0} "cylinder: [dict get $geometry note]" size 1.2
+        cylinder_text {0 0 0} "cylinder: [dict get $geometry note]"
         cylinder_beads_rep "none"
         return
     }
@@ -296,13 +307,13 @@ proc ::mvis::cylinder_draw {} {
     set labelAt ""
 
     cylinder_graphics materials on
+    cylinder_graphics material mvisCylinder
     foreach centre [dict get $geometry xy] xyIn [dict get $geometry xyInBox] {
         lassign $centre cx cy
         foreach range [dict get $geometry z] zIn [dict get $geometry zInBox] {
             if {!$xyIn || !$zIn} { continue }
             lassign $range bottom top
             if {$labelAt eq ""} { set labelAt [list $cx $cy [expr {$top + 10.0}]] }
-            cylinder_graphics material mvisCylinder
             cylinder_graphics color silver
             cylinder_graphics cylinder [list $cx $cy $bottom] [list $cx $cy $top] \
                 radius $radius resolution 36 filled no
@@ -329,11 +340,8 @@ proc ::mvis::cylinder_draw {} {
         set state "frozen at x/y [dict get $cylinder frozenAt] nm"
     }
     if {$labelAt eq ""} { set labelAt {0 0 0} }
-    cylinder_graphics material Opaque
-    cylinder_graphics color $textColor
-    cylinder_graphics text $labelAt \
-        [format "t %.0f ps  xi %.3f  1/(s2+c2) %.1f %.1f  (%s)" \
-             $time $xi $spreadX $spreadY $state] size 1.2
+    cylinder_text $labelAt [format "t %.0f ps  xi %.3f  1/(s2+c2) %.1f %.1f  (%s)" \
+                                $time $xi $spreadX $spreadY $state]
 
     cylinder_beads_rep [cylinder_selection $geometry]
 }
@@ -381,6 +389,7 @@ proc ::mvis::show_cylinder {} {
         cylinder_draw
     } else {
         cylinder_clear
+        overlay_remove cylinder
         if {$cylinderRep ne ""} {
             set rep [mol repindex $mol $cylinderRep]
             if {$rep >= 0} { mol delrep $rep $mol }

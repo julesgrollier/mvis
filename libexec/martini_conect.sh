@@ -54,6 +54,13 @@ How far the coordinates are changed (each level includes the ones before):
   (mol shifts everything by the centring).
 
   -cg GROUP   index group centred by -pbc mol        (default: Lipids)
+  -separate   -pbc mol, trajectory: its frames are separate configurations,
+              not a run (e.g. the last frame of each umbrella window).
+              The group is not followed from frame to frame: every frame
+              is moved by the vector that centres the first one, and its
+              molecules are made whole and put back into the box. The
+              frames keep the frame of reference of their runs (a pulled
+              group or a frozen cylinder stays where it is).
   -skip N     trajectory: keep every N-th frame only      (default: 1)
 
 Other:
@@ -111,6 +118,7 @@ trajectoryOut=""
 pbc="mol"
 centerGroup="Lipids"
 skip=1
+separate=no
 assumeYes=no
 
 while [ $# -gt 0 ]; do
@@ -125,6 +133,11 @@ while [ $# -gt 0 ]; do
             ;;
         -y|-yes)
             assumeYes=yes
+            shift
+            continue
+            ;;
+        -separate)
+            separate=yes
             shift
             continue
             ;;
@@ -293,12 +306,27 @@ run_trjconv()
 #   2. every frame unwrapped from that first one (-pbc nojump) and moved
 #      so that the centre of mass of the group stays where it is
 #      (-fit translation): no jump, whatever crosses the box edges;
-#   3. that centre moved to the middle of the mean box, molecules back
+#   3. every atom back into the box (-pbc atom): -pbc nojump moves each
+#      atom on its own to the image nearest to where it was in the frame
+#      before; when frames are far apart in time (-skip N), the atoms of a
+#      molecule can get images several box lengths apart, and -pbc mol
+#      joins bonded atoms across one box length only (without this pass
+#      such molecules stayed broken: long bonds across the box);
+#   4. that centre moved to the middle of the mean box, molecules back
 #      into the box of each frame (-trans, -pbc mol -ur compact).
-# Each step moves all atoms of a frame by one vector, and molecules by
-# whole box vectors: frame_shifts.sh still applies. Works for any box
-# shape. With a box that changes a lot (pressure coupling right after a
-# change), the group stays still and the box edges move around it.
+#
+# -separate (frames that are not a run, e.g. the last frame of each
+# umbrella window): following the group from frame to frame means
+# nothing there (-pbc nojump would join unrelated positions), so only
+# step 1 is done, for all frames, with the vector of the first frame.
+# The windows of one study share the frame of reference of the run they
+# came from (cylinder frozen at the same x/y, membranes at the same z):
+# one vector for all keeps that.
+#
+# Each step moves all atoms of a frame by one vector, and atoms or
+# molecules by whole box vectors: frame_shifts.sh still applies. Works for
+# any box shape. With a box that changes a lot (pressure coupling right
+# after a change), the group stays still and the box edges move around it.
 
 run_traj()
 {
@@ -355,6 +383,11 @@ centre_on_group()
                                        (0.5 - fc) * cz
         }
     ' "$workDir/first.gro") || die "Could not read the first frame of $input."
+    if [ "$separate" = yes ]; then
+        run_trjconv "System" -f "$input" -o "$output" \
+            -trans $move -pbc mol -ur compact "$@"
+        return
+    fi
     run_trjconv "System" -f "$input" -o "$workDir/start.$extension" \
         -trans $move -pbc mol "$@"
 
@@ -363,8 +396,9 @@ centre_on_group()
         -o "$workDir/fit.$extension" -pbc nojump -fit translation
     rm "$workDir/start.$extension"
 
-    # 3. That centre (same in all frames: the first one is read) to the
-    #    middle of the mean box, molecules back into the box.
+    # The centre of the group (same in all frames: the first one is read),
+    # measured on the unwrapped frames, and the vector to the middle of
+    # the mean box (used in 4.).
     run_traj "$centerGroup" -f "$workDir/fit.$extension" -com \
         -ox "$workDir/centre.xvg" -ob "$workDir/box.xvg"
     move=$(awk '
@@ -381,9 +415,16 @@ centre_on_group()
         }
     ' "$workDir/centre.xvg" "$workDir/box.xvg") \
         || die "Could not read the centre of $centerGroup."
-    run_trjconv "System" -f "$workDir/fit.$extension" -o "$output" \
-        -trans $move -pbc mol -ur compact
+
+    # 3. Every atom back into the box: bonded atoms within one box length.
+    run_trjconv "System" -f "$workDir/fit.$extension" \
+        -o "$workDir/atoms.$extension" -pbc atom
     rm "$workDir/fit.$extension"
+
+    # 4. Molecules whole, the group in the middle, molecules in the box.
+    run_trjconv "System" -f "$workDir/atoms.$extension" -o "$output" \
+        -trans $move -pbc mol -ur compact
+    rm "$workDir/atoms.$extension"
 }
 
 restore_pdb_labels()

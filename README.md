@@ -82,6 +82,7 @@ mvis prep STRUCTURE [TRAJECTORY]
 | `-n FILE` | index file, with the groups `System` and the centre group | `index.ndx` next to the structure |
 | `-pbc LEVEL` | `none` (coordinates untouched), `whole` (molecules made whole), `mol` (whole, centred, molecules back in the box) | `mol` |
 | `-cg GROUP` | index group whose centre of mass is held still in the middle of the box (see "Centring") | `Lipids` |
+| `-separate` | the trajectory is not one run but separate configurations, e.g. the last frame of each umbrella window (see "Centring") | off |
 | `-skip N` | keep 1 frame out of N (smaller file for a slow connection) | `1` |
 | `-cylinder FILE` | chain coordinate runs: the `NAME_cylinder.xvg` to prepare (see "The chain coordinate cylinder") | the one next to the trajectory or the structure, if any |
 | `-glass` | also run MartiniGlass (see below) | off |
@@ -115,6 +116,18 @@ through one face comes back in through the opposite one. If the box
 changes a lot during the run, the group stays still and the box edges
 move around it (it sits in the middle of the mean box). Any group works
 as `-cg`, also one split over the box edges in the first frame.
+
+**Separate frames (`-separate`).** Following the group from frame to
+frame only makes sense for a run. For a trajectory put together from
+separate runs (`08_last_frames.xtc` of martini-LNP: the last frame of each
+umbrella window), use `mvis prep ... -separate`: every frame is moved by
+the vector that centres the first one, and its molecules are made whole
+and put back into the box. The windows then keep the frame of reference
+of the run they came from: a cylinder frozen at the same x/y stays in the
+same place, the membranes at the same height. Without `-separate` such a
+file comes out with whole molecules too, but the frames are lined up by
+following atoms from one unrelated frame to the next: in a test, the
+stalk moved by up to 0.4 nm between windows whose cylinder had not moved.
 
 ### 2. View (laptop)
 
@@ -174,6 +187,8 @@ white = half, red = full), a line of text (time, xi, 1/(s2+c2) in x and
 y, frozen or free), and as orange spheres the beads of the index group
 `Apolar` that are inside the tube. Tube and discs are see-through
 (opacity 0.4; change it in the mvis window), so the beads inside show.
+They are drawn on a molecule of their own, `mvis cylinder` in VMD's main
+window: VMD gives all the drawings of one molecule a single material.
 
 `prep` needs two files of the run, next to the trajectory or the structure
 and named after one of them (else: `-cylinder FILE`):
@@ -229,9 +244,9 @@ mvis 07_pull.pdb 07_pull.xtc -walls
 Drawn, one colour per wall:
 
 - the wall itself, see-through (opacity 0.25; change it in the mvis
-  window): for a layer (geometry 3/4/5) its two planes across the box,
-  for a cylinder (2, 6/7/8) a tube through the box, for a sphere (1) a
-  sphere;
+  window), on a molecule of its own, `mvis walls` in VMD's main window:
+  for a layer (geometry 3/4/5) its two planes across the box, for a
+  cylinder (2, 6/7/8) a tube through the box, for a sphere (1) a sphere;
 - a line of text per wall: geometry, r, k, the first molecule type, and
   how many of its beads are beyond it at this frame;
 - as spheres of the wall's colour, the restrained beads beyond their wall
